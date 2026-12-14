@@ -126,8 +126,7 @@ fn normalize_segment(field: &'static str, value: String) -> Result<String, Valid
 }
 
 fn parse_relative_range_seconds(value: &str) -> Result<u64, ValidationError> {
-    let duration =
-        humantime::parse_duration(value).map_err(|_| invalid_relative_timerange(value))?;
+    let duration = awhile::parse_duration(value).map_err(|_| invalid_relative_timerange(value))?;
     let secs = duration.as_secs();
     if secs == 0 {
         return Err(invalid_relative_timerange(value));
@@ -352,6 +351,50 @@ mod tests {
             timerange.api_range().expect("api range should parse"),
             604800
         );
+    }
+
+    #[test]
+    fn relative_timerange_accepts_combined_units() {
+        for (value, expected) in [("1h30m", 5_400), ("1h 30m", 5_400), ("2h 37min", 9_420)] {
+            let timerange =
+                RelativeTimerange::new(value).unwrap_or_else(|_| panic!("{value} should parse"));
+
+            assert_eq!(
+                timerange.api_range().expect("api range should parse"),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn relative_timerange_accepts_fractional_units() {
+        for (value, expected) in [("1.5h", 5_400), ("0.5h", 1_800), ("1.5d", 129_600)] {
+            let timerange =
+                RelativeTimerange::new(value).unwrap_or_else(|_| panic!("{value} should parse"));
+
+            assert_eq!(
+                timerange.api_range().expect("api range should parse"),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn relative_timerange_rejects_durations_shorter_than_a_second() {
+        for value in ["0", "0.5s", "500ms", "0.000000001s"] {
+            let error = RelativeTimerange::new(value).expect_err("sub-second duration should fail");
+
+            assert!(matches!(error, ValidationError::InvalidTimerange { .. }));
+        }
+    }
+
+    #[test]
+    fn relative_timerange_rejects_uppercase_units() {
+        for value in ["1H", "1D", "1 W"] {
+            let error = RelativeTimerange::new(value).expect_err("uppercase unit should fail");
+
+            assert!(matches!(error, ValidationError::InvalidTimerange { .. }));
+        }
     }
 
     #[test]
