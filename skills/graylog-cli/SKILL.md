@@ -107,7 +107,7 @@ graylog-cli search <QUERY> [--time-range 15m] [--since 1h] [--field message] [--
 | ------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--time-range`     | `Ns`, `Nm`, `Nh`, `Nd`, `Nw` | Relative range. Mutually exclusive with `--from`/`--to` and `--since`                                                                                 |
 | `--from` / `--to`  | ISO 8601 timestamps          | Absolute range. Both required together. `--from` must be earlier than `--to`                                                                          |
-| `--since`          | humantime duration           | Shorthand absolute range ending now: `--since 1h` expands to `--from <now-1h> --to <now>`. Mutually exclusive with `--time-range` and `--from`/`--to` |
+| `--since`          | duration (`1h`, `1h30m`)     | Shorthand absolute range ending now: `--since 1h` expands to `--from <now-1h> --to <now>`. Mutually exclusive with `--time-range` and `--from`/`--to` |
 | `--field`          | repeatable                   | Restrict returned fields                                                                                                                              |
 | `--all-fields`     | flag (no value)              | Fetch all indexed fields (cached on disk with TTL). Ignored when `--field` is set                                                                     |
 | `--limit`          | 1-1000                       | Per-page limit (ignored when `--all-pages` is set)                                                                                                    |
