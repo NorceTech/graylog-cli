@@ -6,10 +6,10 @@ publish = false
 
 [dependencies]
 async-trait = "0.1.89"
+awhile = "0.9"
 clap = { version = "4.6", features = ["derive", "env"] }
 dirs = "6"
 exn = "0.3"
-humantime = "2"
 reqwest = { version = "0.13", default-features = false, features = [
   "json",
   "rustls",
