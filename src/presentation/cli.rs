@@ -379,7 +379,7 @@ pub struct TimerangeArgs {
     pub from: Option<String>,
     #[arg(long = "to")]
     pub to: Option<String>,
-    /// Shorthand for an absolute time range ending now; accepts humantime durations like 1h, 30m, 7d.
+    /// Shorthand for an absolute time range ending now; accepts durations like 1h, 30m, 7d, 1h30m.
     #[arg(long = "since", conflicts_with_all = ["time_range", "from", "to"])]
     pub since: Option<String>,
 }
@@ -387,7 +387,7 @@ pub struct TimerangeArgs {
 impl TimerangeArgs {
     pub fn try_into_timerange(&self) -> Result<Option<CommandTimerange>, ValidationError> {
         if let Some(since) = &self.since {
-            let duration = humantime::parse_duration(since.trim()).map_err(|_| {
+            let duration = awhile::parse_duration(since.trim()).map_err(|_| {
                 ValidationError::InvalidTimerange {
                     message: format!(
                         "`--since` value `{since}` must be a positive duration like 15m, 1h, 5d, or 1w"
@@ -908,6 +908,63 @@ mod tests {
             matches!(result, Some(CommandTimerange::Absolute(_))),
             "expected absolute timerange from --since"
         );
+    }
+
+    #[test]
+    fn since_accepts_combined_units_fractions_and_long_units() {
+        for since in ["1h30m", "1h 30m", "1.5h", "7d", "24h", "1 week"] {
+            let args = TimerangeArgs {
+                time_range: None,
+                from: None,
+                to: None,
+                since: Some(since.to_string()),
+            };
+            let result = args.try_into_timerange().unwrap_or_else(|error| {
+                panic!("--since {since} should produce a timerange: {error}")
+            });
+            assert!(
+                matches!(result, Some(CommandTimerange::Absolute(_))),
+                "--since {since} should produce an absolute timerange"
+            );
+        }
+    }
+
+    #[test]
+    fn since_rejects_malformed_durations() {
+        for since in ["abc", "15", "1h30", "-1h", "1H"] {
+            let args = TimerangeArgs {
+                time_range: None,
+                from: None,
+                to: None,
+                since: Some(since.to_string()),
+            };
+            let error = args
+                .try_into_timerange()
+                .expect_err("malformed --since should fail");
+            assert!(
+                matches!(error, ValidationError::InvalidTimerange { .. }),
+                "--since {since} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn since_rejects_durations_shorter_than_a_second() {
+        for since in ["0", "0s", "0.5s", "500ms"] {
+            let args = TimerangeArgs {
+                time_range: None,
+                from: None,
+                to: None,
+                since: Some(since.to_string()),
+            };
+            let error = args
+                .try_into_timerange()
+                .expect_err("sub-second --since should fail");
+            assert!(
+                matches!(error, ValidationError::InvalidTimerange { .. }),
+                "--since {since} should be rejected"
+            );
+        }
     }
 
     // --- --profile tests ---
