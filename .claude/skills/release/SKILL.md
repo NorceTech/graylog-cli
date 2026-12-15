@@ -1,9 +1,9 @@
 ---
 name: release
-description: Create a graylog-cli release by determining the next git tag, synchronizing Cargo.toml and flake.nix versions, verifying the Nix build, tagging, and pushing the release trigger.
+description: Create a graylog-cli release by determining the next git tag, synchronizing Cargo.toml and flake.nix versions, verifying the Nix build, tagging, and pushing the release trigger. Use when asked to cut, tag or publish a new graylog-cli release.
 disable-model-invocation: true
 argument-hint: "[patch|minor|major|<version>]"
-allowed-tools: Bash, Read, Edit, Write, Grep, Glob
+allowed-tools: Bash(git:*), Bash(cargo generate-lockfile), Bash(nix build:*), Bash(gh run:*), Bash(grep:*), Bash(cut:*), Bash(head:*), Bash(printf:*), Bash(test:*), Read, Edit, Write, Grep, Glob
 ---
 
 # Release

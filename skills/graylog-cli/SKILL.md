@@ -80,21 +80,6 @@ Every command runs against the active profile. Use the global `--profile` flag (
 
 The `search`, `aggregate`, and `streams search` commands accept Graylog's Lucene-based query syntax. Understanding the query language is essential for effective use.
 
-### Log Levels (Syslog Severity)
-
-Graylog stores `level` as a **numeric** field (0–7):
-
-| Level | Severity      | Meaning                 |
-| :---: | ------------- | ----------------------- |
-|   0   | Emergency     | System unusable         |
-|   1   | Alert         | Immediate action needed |
-|   2   | Critical      | Critical condition      |
-|   3   | Error         | Error condition         |
-|   4   | Warning       | Warning condition       |
-|   5   | Notice        | Normal but notable      |
-|   6   | Informational | Informational           |
-|   7   | Debug         | Debug messages          |
-
 ### Query Construction Rules
 
 1. **Keywords**: Use directly — `checkout`, `timeout`, `payment`
@@ -104,21 +89,7 @@ Graylog stores `level` as a **numeric** field (0–7):
 5. **Wildcards**: `message:*timeout*` for substring matches
 6. **Grouping**: Parentheses for precedence — `(source:svc-a OR source:svc-b) AND level:<=4`
 
-### Common Query Patterns
-
-```bash
-# Errors and above for a specific service
-"source:payment-service AND level:<=3"
-
-# Specific keyword with warning level and below
-"checkout AND level:<=4"
-
-# Exclude debug noise
-"* AND NOT level:7"
-
-# Match any message (wildcard)
-"*"
-```
+The level table (syslog severities 0-7) and common query patterns: [references/query-language.md](references/query-language.md).
 
 ## Command Reference
 
@@ -136,7 +107,7 @@ graylog-cli search <QUERY> [--time-range 15m] [--since 1h] [--field message] [--
 | ------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--time-range`     | `Ns`, `Nm`, `Nh`, `Nd`, `Nw` | Relative range. Mutually exclusive with `--from`/`--to` and `--since`                                                                                 |
 | `--from` / `--to`  | ISO 8601 timestamps          | Absolute range. Both required together. `--from` must be earlier than `--to`                                                                          |
-| `--since`          | humantime duration           | Shorthand absolute range ending now: `--since 1h` expands to `--from <now-1h> --to <now>`. Mutually exclusive with `--time-range` and `--from`/`--to` |
+| `--since`          | duration (`1h`, `1h30m`)     | Shorthand absolute range ending now: `--since 1h` expands to `--from <now-1h> --to <now>`. Mutually exclusive with `--time-range` and `--from`/`--to` |
 | `--field`          | repeatable                   | Restrict returned fields                                                                                                                              |
 | `--all-fields`     | flag (no value)              | Fetch all indexed fields (cached on disk with TTL). Ignored when `--field` is set                                                                     |
 | `--limit`          | 1-1000                       | Per-page limit (ignored when `--all-pages` is set)                                                                                                    |
@@ -196,7 +167,7 @@ graylog-cli aggregate <QUERY> --aggregation-type <TYPE> --field <FIELD> \
 
 `--size` accepts 1-100. `--interval` is required for `date_histogram` and forbidden for all other types.
 
-`stats`, `min`, `max`, `avg` and `sum` fail against `graylog.norce.tech` with `unsupported_endpoint` (exit 4), including on numeric fields such as `Elapsed` (verified 2026-09-25). The CLI reports every failed aggregation as `unsupported_endpoint`, so the code does not tell you the cause. Use `terms`, `date_histogram` and `cardinality`. Output shapes are under [Interpreting Output](#interpreting-output).
+`stats`, `min`, `max`, `avg` and `sum` fail against `graylog.norce.tech` with `unsupported_endpoint` (exit 4), including on numeric fields such as `Elapsed` (verified 2026-09-25). The CLI reports every failed aggregation as `unsupported_endpoint`, so the code does not tell you the cause. Use `terms`, `date_histogram` and `cardinality`. Output shapes are in [references/output-shapes.md](references/output-shapes.md).
 
 ### count-by-level
 
@@ -272,234 +243,11 @@ graylog-cli profiles delete <name>
 
 ## Investigation Workflows
 
-When investigating an issue, follow these patterns. Output is JSON — pipe through `jq` for filtering.
-
-### "What's breaking right now?"
-
-Quick snapshot of current errors:
-
-```bash
-# Recent errors with full context (recommended starting point)
-graylog-cli search "level:<=3" \
-  --field message --field source --field timestamp --field level \
-  --field ExceptionType --field correlationId \
-  --limit 50 --time-range 30m | jq .
-
-# Error distribution by level
-graylog-cli count-by-level --time-range 1h | jq .
-
-# Error distribution by source
-graylog-cli aggregate "level:<=3" --aggregation-type terms --field source --size 20 --time-range 1h | jq .
-
-# Error distribution by exception type
-graylog-cli aggregate "level:<=3" --aggregation-type terms --field ExceptionType --size 20 --time-range 1h | jq .
-```
-
-Then drill into specific failing orders:
-
-```bash
-# Get affected order IDs from errors
-graylog-cli search "level:<=3" --field checkoutCorrelationId --limit 50 --time-range 1h \
-  | jq '[.messages[].checkoutCorrelationId | select(. != null and . != "-")] | unique'
-
-# Get error-only events for a specific order (combine level filter with order ID)
-graylog-cli search "checkoutCorrelationId:omggXmLy AND level:<=3" \
-  --field message --field source --field timestamp --field level --field ExceptionType \
-  --all-pages --time-range 2h | jq .
-
-# Get ALL events for a specific order, grouped by correlation ID
-graylog-cli search "checkoutCorrelationId:omggXmLy" --all-pages --group-by correlationId \
-  --sort-direction asc --time-range 2h | jq .
-```
-
-### "What fields can I query?"
-
-```bash
-# List all indexed fields
-graylog-cli fields | jq .
-
-# Find correlation-related fields
-graylog-cli fields | jq '.fields[] | select(test("correlation|checkout|merchant|environment"))'
-```
-
-### "Trace a request through the system"
-
-Use `search` with `--group-by` to group events by a correlation field, and `--all-pages` to fetch beyond the 500-per-page API limit:
-
-```bash
-# Full timeline for a checkout order, grouped by correlation ID
-graylog-cli search "checkoutCorrelationId:omggXmLy" --all-pages --group-by correlationId \
-  --sort-direction asc --time-range 2h | jq .
-
-# Just the groups overview (key, count, duration)
-graylog-cli search "checkoutCorrelationId:omggXmLy" --all-pages --group-by correlationId \
-  --sort-direction asc --time-range 2h | jq '.groups'
-
-# Filter messages for errors within a grouped result
-graylog-cli search "checkoutCorrelationId:omggXmLy" --all-pages --group-by correlationId \
-  --sort-direction asc --time-range 2h | jq '.messages | map(select(.level <= 3))'
-
-# Group by a custom field (e.g. BasketId)
-graylog-cli search "BasketId:140597614" --all-pages --group-by correlationId \
-  --sort-direction asc --time-range 4h | jq .
-
-# All errors for a merchant, grouped by order
-graylog-cli search "merchant:ppg AND level:<=3" --all-pages --group-by checkoutCorrelationId \
-  --sort-direction asc --time-range 1h | jq .
-```
-
-### "Show me all logs for X"
-
-Search for a keyword, order ID, request ID, or error message:
-
-```bash
-# Simple keyword search
-graylog-cli search "checkout" --time-range 1h --limit 50 | jq .
-
-# Scoped to a stream
-graylog-cli search "timeout" --stream-id <STREAM_ID> --time-range 15m | jq .
-
-# Specific fields only (smaller output)
-graylog-cli search "payment" --field message --field source --field timestamp --limit 50 | jq .
-
-# Fetch all matching events (beyond 500 limit)
-graylog-cli search "correlationId:fe165125-90da-4fbb-bf53-33d6dac6c038" --all-pages \
-  --sort-direction asc --time-range 2h | jq .
-```
-
-### "Is service X healthy?"
-
-Check error rates and patterns for a specific service:
-
-```bash
-# All errors from a service
-graylog-cli search "source:api-gateway AND level:<=3" --time-range 1h | jq .
-
-# Error count breakdown
-graylog-cli aggregate "source:api-gateway AND level:<=3" --aggregation-type terms --field level --time-range 1h | jq .
-
-# Error trend over time
-graylog-cli aggregate "source:api-gateway AND level:<=3" --aggregation-type date_histogram --field timestamp --interval 1h --time-range 1d | jq .
-```
-
-### "What are the top N values for field X?"
-
-```bash
-# Top sources
-graylog-cli aggregate "*" --aggregation-type terms --field source --size 10 --time-range 1d | jq .
-
-# Top exception types for errors
-graylog-cli aggregate "level:<=3" --aggregation-type terms --field ExceptionType --size 20 --time-range 1h | jq .
-
-# Unique values (cardinality)
-graylog-cli aggregate "*" --aggregation-type cardinality --field source --time-range 1h | jq .
-```
-
-**Note:** Aggregation on analyzed text fields like `message` will fail (HTTP 400). Use keyword fields like `source`, `level`, `ExceptionType`, `correlationId` instead.
-
-### "Find a stream and search within it"
-
-```bash
-# Find by name
-graylog-cli streams find "production" | jq .
-
-# Search within the found stream
-graylog-cli streams search <STREAM_ID> "error" --time-range 15m --limit 50 | jq .
-
-# Get the last event in a stream
-graylog-cli streams last-event <STREAM_ID> --time-range 1h | jq .
-```
-
-### "Verify connectivity and auth"
-
-```bash
-graylog-cli ping | jq .
-graylog-cli system info | jq .
-```
+Recipes with their commands for the usual questions - what's breaking right now, what fields can I query, trace a request through the system, show me all logs for X, is service X healthy, top N values for a field, find a stream and search within it, verify connectivity and auth: [references/investigation-workflows.md](references/investigation-workflows.md). Output is JSON, so pipe through `jq` for filtering.
 
 ## Interpreting Output
 
-All runtime output is JSON. Key fields:
-
-**Search results** — `messages` array with `returned` count and `query` echo:
-
-```json
-{
-  "ok": true,
-  "command": "search",
-  "query": "checkout AND level:<=3",
-  "returned": 42,
-  "messages": [...],
-  "metadata": {
-    "effective_timerange": { "from": "2026-09-25T14:21:39.524Z", "to": "2026-09-25T14:26:39.524Z", "type": "absolute" }
-  }
-}
-```
-
-There is no total hit count. `returned` is the number of messages in this response; `--all-pages` fetches them all, up to the 10,000 cap flagged by `metadata.truncated`. `effective_timerange` is the absolute window the query ran over, which is useful for checking what a relative `--time-range` resolved to.
-
-**Search with `--group-by`** — adds `grouped_by` and `groups` with counts and durations:
-
-```json
-{
-  "ok": true,
-  "command": "search",
-  "query": "checkoutCorrelationId:omggXmLy",
-  "returned": 2042,
-  "messages": [...],
-  "grouped_by": "correlationId",
-  "groups": [
-    { "key": "abc-123", "count": 15, "duration_ms": 3400 },
-    { "key": "def-456", "count": 2027, "duration_ms": 1200 }
-  ],
-  "metadata": { "effective_timerange": { "from": "…", "to": "…", "type": "absolute" } }
-}
-```
-
-Each group's `duration_ms` is the time span from the first to last message in that group. Use groups for overview, filter `messages` with jq for per-group details.
-
-**Aggregation results** — `rows` array:
-
-```json
-{
-  "ok": true,
-  "command": "aggregate",
-  "aggregation_type": "terms",
-  "rows": [
-    { "grouping: facility": "checkout-order", "metric: count()": 1609 },
-    { "grouping: facility": "checkout-norce-adapter", "metric: count()": 618 }
-  ],
-  "metadata": {
-    "effective_timerange": { "from": "…", "to": "…", "type": "absolute" }
-  }
-}
-```
-
-Row keys are `"grouping: <field>"` and `"metric: <series>"`:
-
-| Command                                              | Row shape                                                                         |
-| ---------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `aggregate --aggregation-type terms --field F`       | `{"grouping: F": "<value>", "metric: count()": N}`                                |
-| `aggregate --aggregation-type date_histogram`        | `{"grouping: timestamp": "2026-09-25T14:10:00Z", "metric: count()": N}`           |
-| `aggregate --aggregation-type cardinality --field F` | `{"metric: card(F)": N}` (a single row, no grouping key)                          |
-| `count-by-level`                                     | `{"grouping: level": "6", "metric: count()": N}`; `aggregation_type` is `"terms"` |
-
-Grouping values are strings even for numeric fields (`"6"` for level 6). The keys contain `: ` and parentheses, so read them in jq with bracket syntax:
-
-```bash
-graylog-cli aggregate 'facility:"checkout-order" AND level:<=3' --aggregation-type terms --field merchant --time-range 1d \
-  | jq -r '.rows[] | "\(.["grouping: merchant"])\t\(.["metric: count()"])"'
-```
-
-**Error responses** — always include `ok: false`, `code`, and `message`:
-
-```json
-{
-  "ok": false,
-  "code": "auth_error",
-  "message": "Graylog rejected the supplied credentials"
-}
-```
+All runtime output is JSON: success on stdout, errors (`ok: false`, `code`, `message`) on stderr. The shapes of search, grouped search and aggregate results, the `grouping:`/`metric:` row keys and the jq syntax for them are in [references/output-shapes.md](references/output-shapes.md).
 
 ## Exit Codes
 
@@ -543,4 +291,4 @@ Remove `--interval` from non-histogram aggregations, or switch to `--aggregation
 
 **Search returns no matches but logs exist**
 
-The query may be using text-based level names. Use numeric operators: `level:<=3` (not `level:ERROR`). See [Log Levels](#log-levels-syslog-severity).
+The query may be using text-based level names. Use numeric operators: `level:<=3` (not `level:ERROR`). See [Log Levels](references/query-language.md#log-levels-syslog-severity).
